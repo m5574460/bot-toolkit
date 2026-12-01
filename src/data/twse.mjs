@@ -68,10 +68,21 @@ export function frequencyOf(dividends) {
 
 /**
  * 有配息紀錄的上市 ETF：價格、近 12 月配息、殖利率、頻率、下次除息，依成交量排序
- * @returns {Promise<{ updatedAt: string, etfs: object[] }>}
+ * @param {{ historyYears?: number, fallbackDividends?: Map<string, object[]> }} [opts]
+ *   fallbackDividends：配息紀錄（etfDiv，網站端點，比 OpenAPI 容易逾時）抓不到時改用這份（依代號分組、金額要是原公告金額），
+ *   收盤價照常更新、回傳多一個 dividendsError；沒給就跟以前一樣丟錯
+ * @returns {Promise<{ updatedAt: string, etfs: object[], dividendsError?: string }>}
  */
-export async function fetchEtfs({ historyYears = 3 } = {}) {
-  const [prices, divByCode] = await Promise.all([fetchDailyPrices(), fetchEtfDividends({ historyYears })]);
+export async function fetchEtfs({ historyYears = 3, fallbackDividends } = {}) {
+  let dividendsError;
+  const [prices, divByCode] = await Promise.all([
+    fetchDailyPrices(),
+    fetchEtfDividends({ historyYears }).catch((err) => {
+      if (!fallbackDividends) throw err;
+      dividendsError = err.message;
+      return fallbackDividends;
+    }),
+  ]);
   const etfs = [];
   for (const p of prices) {
     const etf = summarizeEtf({
@@ -86,7 +97,7 @@ export async function fetchEtfs({ historyYears = 3 } = {}) {
     if (etf) etfs.push(etf);
   }
   etfs.sort((a, b) => b.volume - a.volume);
-  return { updatedAt: new Date().toISOString(), etfs };
+  return { updatedAt: new Date().toISOString(), etfs, ...(dividendsError && { dividendsError }) };
 }
 
 /**
