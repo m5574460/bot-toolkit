@@ -122,6 +122,64 @@ export const LAYOUTS = { cover, list, cta };
 export const colorsOf = (brand) => ({ ...DEFAULT_COLORS, ...brand?.colors });
 
 /**
+ * 檢查用的版面量測：satori 在固定高度下超出的部分會直接裁掉、沒字型的字畫成空白，都不會報錯。
+ * 這裡把根節點的 height 換成 minHeight、只給寬度，讓 satori 自己算出內容實際要多高，
+ * 同時收集每個節點的框（onNodeDetected）和字型裡沒有的字（loadAdditionalAsset，回傳空陣列＝不補字型）。
+ * @returns {Promise<{ height: number, nodes: {left:number,top:number,width:number,height:number,text?:string}[], missing: string[] }>}
+ */
+export async function measureTree(tree, width = W) {
+  const { height: fixed, ...style } = tree.props.style ?? {};
+  const root = { ...tree, props: { ...tree.props, style: fixed == null ? style : { ...style, minHeight: fixed } } };
+  const nodes = [];
+  const missing = new Set();
+  const svg = await satori(root, {
+    width,
+    fonts: await loadFonts(),
+    onNodeDetected: (n) => nodes.push({ left: n.left, top: n.top, width: n.width, height: n.height, text: n.textContent }),
+    loadAdditionalAsset: async (_code, segment) => {
+      missing.add(segment);
+      return [];
+    },
+  });
+  const height = Number(svg.match(/<svg[^>]*?\sheight="([\d.]+)"/)?.[1]);
+  return { height, nodes, missing: [...missing] };
+}
+
+/**
+ * 純函式：量測結果 → 問題清單（空陣列＝沒問題）。容許 1px 的小數誤差
+ * - 總高度超過 height（例如清單列太多、頁尾換行）
+ * - 有節點右緣超出 width（例如欄寬加總太寬、長英文字不會換行）
+ * - 有字型裡沒有的字（emoji、罕用字）
+ */
+export function fitIssues({ height: actual, nodes = [], missing = [] }, { width = W, height = H } = {}) {
+  const issues = [];
+  if (actual > height + 1) issues.push(`內容高 ${Math.round(actual)}px，超出 ${height}px（多 ${Math.round(actual - height)}px，會被裁掉）`);
+  const wide = nodes.filter((n) => n.left + n.width > width + 1);
+  if (wide.length) {
+    const n = wide.reduce((a, b) => (b.left + b.width > a.left + a.width ? b : a));
+    issues.push(`有 ${wide.length} 個元素超出右邊界（最多到 ${Math.round(n.left + n.width)}px${n.text ? `，「${n.text.slice(0, 20)}」` : ''}）`);
+  }
+  if (missing.length) issues.push(`字型沒有這些字，會畫成空白：${missing.join(' ')}`);
+  return issues;
+}
+
+/**
+ * 把 post.slides 每一張都量一次（不輸出圖），回傳 [{ index, type, issues }]，只列有問題的；全部正常回傳空陣列。
+ * 不影響 renderSlides()，給測試或發文前檢查用
+ */
+export async function checkSlides(post) {
+  const C = colorsOf(post.brand);
+  const out = [];
+  for (const [i, s] of post.slides.entries()) {
+    const layout = LAYOUTS[s.type];
+    if (!layout) throw new Error(`未知的圖卡版型：${s.type}`);
+    const issues = fitIssues(await measureTree(layout(s, post.brand, C)));
+    if (issues.length) out.push({ index: i + 1, type: s.type, issues });
+  }
+  return out;
+}
+
+/**
  * 把 post.slides 全部畫成 dir/01.png、02.png…（format: 'jpeg' 則為 01.jpg…），回傳檔名清單
  * @param {{ format?: 'png'|'jpeg' }} [opts]
  */
