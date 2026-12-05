@@ -52,18 +52,26 @@ async function finish(creationId) {
 /** 權杖對應的帳號 */
 export const whoami = () => call('GET', 'me', { fields: 'user_id,username,account_type,media_count' });
 
+/** 讀一則貼文的欄位（例如 'permalink,is_ai_generated'） */
+export const media = (id, fields) => call('GET', id, { fields });
+
 /** 帳號目前的粉絲數 */
 export const followers = () => call('GET', 'me', { fields: 'followers_count' }).then((r) => r.followers_count ?? 0);
 
 /**
  * 發文：images 1 張＝單圖，2～10 張＝輪播；或 video＝Reels（同時分享到動態）
- * @param {{ caption: string, images?: string[], video?: string }} post 素材為公開網址（圖片需 JPEG）
+ * madeWithAi：只對 Reels 有效，帶 is_ai_generated（AI 生成標示，例如合成語音旁白）；預設不帶，請求跟以前一樣
+ * @param {{ caption: string, images?: string[], video?: string, madeWithAi?: boolean }} post 素材為公開網址（圖片需 JPEG）
  * @returns {Promise<{ id: string, permalink: string }>}
  */
-export async function publish({ caption, images = [], video }) {
+export async function publish({ caption, images = [], video, madeWithAi = false }) {
   if (!token()) throw new Error('缺少 IG_ACCESS_TOKEN');
   if ([...caption].length > MAX_CAPTION) throw new Error(`文案超過 ${MAX_CAPTION} 字`);
-  if (video) return finish(await container({ media_type: 'REELS', video_url: video, caption, share_to_feed: 'true' }));
+  if (video) {
+    const params = { media_type: 'REELS', video_url: video, caption, share_to_feed: 'true' };
+    if (madeWithAi) params.is_ai_generated = 'true';
+    return finish(await container(params));
+  }
   if (!images.length) throw new Error('Instagram 貼文至少要 1 張圖');
   if (images.length === 1) return finish(await container({ image_url: images[0], caption }));
   const children = [];

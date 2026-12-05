@@ -139,15 +139,16 @@ export async function reply(replyToId, text) {
 }
 
 /**
- * @param {{ text: string, images?: string[], video?: string }} post 圖片／影片為公開網址
+ * madeWithAi：只對影片有效，帶 is_made_with_ai（AI 生成標示，例如合成語音旁白）；預設不帶，請求跟以前一樣
+ * @param {{ text: string, images?: string[], video?: string, madeWithAi?: boolean }} post 圖片／影片為公開網址
  * @returns {Promise<{ id: string, permalink: string }>}
  */
-export async function publish({ text, images = [], video }) {
+export async function publish({ text, images = [], video, madeWithAi = false }) {
   if (!token()) throw new Error('缺少 THREADS_ACCESS_TOKEN');
   if ([...text].length > MAX_TEXT) throw new Error(`文字超過 ${MAX_TEXT} 字`);
   let id;
   if (video) {
-    id = await container({ media_type: 'VIDEO', video_url: video, text });
+    id = await container({ media_type: 'VIDEO', video_url: video, text, ...(madeWithAi ? { is_made_with_ai: 'true' } : {}) });
   } else if (images.length > 1) {
     const children = [];
     for (const image_url of images.slice(0, 20)) children.push(await container({ media_type: 'IMAGE', image_url, is_carousel_item: 'true' }));
