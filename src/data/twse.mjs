@@ -1,8 +1,11 @@
 // 臺灣證券交易所公開資料：上市 ETF 收盤價＋收益分配（配息）紀錄。台股相關機器人共用。
 //   const { updatedAt, etfs } = await fetchEtfs();
 import { applySplits, splitsFor } from './splits.mjs';
+import { getJson as fetchJson, expectArray } from './http.mjs';
 
 const ymd = (d) => d.toISOString().slice(0, 10).replaceAll('-', '');
+// 證交所偶爾很慢：每次最多等 60 秒，失敗重試 3 次（錯誤訊息分得出逾時、被擋、改版，見 data/http）
+const getJson = (url) => fetchJson(url, { timeoutMs: 60_000 });
 
 /** 民國日期 → ISO：「115年10月27日」或「1151005」 */
 export function rocToIso(s) {
@@ -14,22 +17,8 @@ export function rocToIso(s) {
   return `${Number(y) + 1911}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`;
 }
 
-async function getJson(url) {
-  for (let i = 0; i < 3; i++) {
-    try {
-      // 證交所偶爾很慢：每次最多等 60 秒，失敗重試
-      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(60_000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
-    } catch (err) {
-      if (i === 2) throw new Error(`${url}: ${err.message}`);
-      await new Promise((r) => setTimeout(r, 3000));
-    }
-  }
-}
-
 /** 所有上市證券的最新收盤價（STOCK_DAY_ALL） */
-export const fetchDailyPrices = () => getJson('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
+export const fetchDailyPrices = async () => expectArray(await getJson('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL'), '證交所 STOCK_DAY_ALL');
 
 /**
  * ETF 收益分配紀錄（全部 ETF，依代號分組）
@@ -39,7 +28,9 @@ export async function fetchEtfDividends({ historyYears = 3 } = {}) {
   const start = new Date();
   start.setFullYear(start.getFullYear() - historyYears);
   const div = await getJson(`https://www.twse.com.tw/rwd/zh/ETF/etfDiv?stkNo=&startDate=${ymd(start)}&endDate=${ymd(new Date())}&response=json`);
-  if (div.status !== 'ok') throw new Error(`etfDiv status: ${div.status}`);
+  // status 不是 ok：查詢參數或格式改了（etfDiv 是網站端點，不是 OpenAPI，比較容易改）
+  if (div?.status !== 'ok') throw new Error(`etfDiv 回應 status 不是 ok（${div?.status ?? '沒有 status 欄位'}），查詢參數或格式可能改了`);
+  if (!Array.isArray(div.data)) throw new Error('etfDiv 回應沒有 data 列表，格式可能改了');
   // 欄位：證券代號, 證券簡稱, 除息交易日, 收益分配基準日, 收益分配發放日, 收益分配金額, 收益分配標準, 公告年度
   const byCode = new Map();
   for (const [code, , exDate, , payDate, amount] of div.data) {
