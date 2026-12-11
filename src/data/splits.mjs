@@ -11,6 +11,42 @@ export const ETF_SPLITS = [
 
 export const splitsFor = (code, splits = ETF_SPLITS) => splits.filter((s) => s.code === code);
 
+// 疑似分割未登錄：收盤價跳到前一筆的 2～10 倍（或 1/2～1/10）、而且很接近整數倍 → 多半是分割，不是漲跌
+// 3:2 這類分數比率不偵測（單日大跌也可能剛好落在 1.5 附近，誤報比漏報麻煩）
+const MAX_RATIO = 10;
+const TOLERANCE = 0.1;
+
+/** 前一筆 ÷ 最新一筆（分割＝N、反分割＝1/N）接近整數倍就回傳那個比率，不像就回傳 null */
+export function splitRatioOf(prev, latest) {
+  if (!(prev > 0) || !(latest > 0)) return null;
+  const r = prev / latest;
+  const big = r >= 1 ? r : 1 / r;
+  const n = Math.round(big);
+  if (n < 2 || n > MAX_RATIO || Math.abs(big - n) / n > TOLERANCE) return null;
+  return r >= 1 ? n : 1 / n;
+}
+
+/**
+ * 用每天累積的收盤價找「價格斷層但分割表沒登錄」的 ETF，只通知、不會自動改 ETF_SPLITS
+ * 比的是最新一筆和「前一筆有資料的收盤」（分割會停止買賣好幾天，不能只看前一個交易日）
+ * @param {Record<string, Record<string, number>>} closes { 代號: { 收盤日: 收盤價 } }
+ * @param {{ code: string, date: string, ratio: number }[]} [splits] 已登錄的分割（兩筆收盤之間有登錄就不報）
+ * @returns {{ code: string, date: string, prevDate: string, ratio: number, prev: number, latest: number }[]}
+ */
+export function detectSplitGaps(closes, splits = ETF_SPLITS) {
+  const out = [];
+  for (const [code, days] of Object.entries(closes ?? {})) {
+    const dates = Object.keys(days).sort();
+    if (dates.length < 2) continue;
+    const [prevDate, date] = dates.slice(-2);
+    const ratio = splitRatioOf(days[prevDate], days[date]);
+    if (ratio == null) continue;
+    if (splitsFor(code, splits).some((s) => s.date > prevDate && s.date <= date)) continue;
+    out.push({ code, date, prevDate, ratio, prev: days[prevDate], latest: days[date] });
+  }
+  return out;
+}
+
 /**
  * 把除息日早於恢復買賣日期的配息除以比率（多次分割會連乘）。原本公告的金額留在 rawAmount。
  * @param {{ exDate: string, amount: number|null }[]} dividends
